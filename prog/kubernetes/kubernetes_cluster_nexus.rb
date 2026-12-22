@@ -345,7 +345,7 @@ class Prog::Kubernetes::KubernetesClusterNexus < Prog::Base
     key_pairs.each do |kp|
       vm = kp[:vm]
       vm.sshable.cmd("tee ~/.ssh/id_ed25519 > /dev/null && chmod 0600 ~/.ssh/id_ed25519", stdin: kp[:ssh_key].private_key)
-      all_keys_str = ([vm.sshable.keys.first.public_key] + public_keys).join("\n") + "\n"
+      all_keys_str = (vm.sshable.keys.map(&:public_key) + public_keys).join("\n") + "\n"
       vm.sshable.write_file("/home/ubi/.ssh/authorized_keys", all_keys_str, user: :current)
     end
 
