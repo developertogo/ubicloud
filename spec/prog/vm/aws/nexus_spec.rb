@@ -1266,9 +1266,11 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       expect { nx.destroy }.to hop("prevent_destroy")
     end
 
-    it "exits directly if it's a runner" do
+    it "hops to find_instance for a runner without an aws_instance" do
       vm.update(unix_user: "runneradmin")
-      expect { nx.destroy }.to exit({"msg" => "vm destroyed"})
+      expect { nx.destroy }.to hop("find_instance")
+      expect(client.api_requests).to be_empty
+      expect(destroy_client.api_requests).to be_empty
     end
 
     it "hops to cleanup_roles if there is no aws_instance" do
@@ -1362,6 +1364,78 @@ RSpec.describe Prog::Vm::Aws::Nexus do
       expect(st.unsynchronized_run).to be_a(Prog::Base::Nap)
       expect(st.reload.label).to eq("wait_instance_terminated")
       expect(aws_instance).to exist
+    end
+  end
+
+  describe "#find_instance" do
+    it "exits and destroys the vm when no instance is found" do
+      expect { nx.find_instance }.to exit({"msg" => "vm destroyed"})
+
+      expect(vm.exists?).to be false
+      expect(destroy_client.api_requests.map { it[:operation_name] }).to eq([:describe_instances])
+      expect(destroy_client.api_requests.first[:params]).to eq({filters: [{name: "client-token", values: ["#{vm.id}-#{vm.family}"]}]})
+    end
+
+    it "records the instance and hops to wait_instance_terminated when found" do
+      destroy_client.stub_responses(:describe_instances, reservations: [{instances: [{instance_id: "i-0123456789abcdefg"}]}])
+
+      expect { nx.find_instance }.to hop("wait_instance_terminated")
+
+      expect(AwsInstance[vm.id].instance_id).to eq("i-0123456789abcdefg")
+      expect(destroy_client.api_requests.map { it[:operation_name] }).to eq([:describe_instances])
+    end
+
+    it "extends the deadline and naps when describe is throttled" do
+      st.update(label: "find_instance")
+      now = Time.now.floor
+      expect(Time).to receive(:now).at_least(:once) { now }
+      nx.before_destroy
+      destroy_client.stub_responses(:describe_instances, "RequestLimitExceeded")
+
+      now += 4 * 60
+      first_throttle = now
+      result = st.unsynchronized_run
+      expect(result).to be_a(Prog::Base::Nap)
+      expect(result.seconds).to be_between(30, 90)
+      expect(st.stack.first["deadline_target"]).to be_nil
+      expect(Time.new(st.stack.first["deadline_at"])).to eq(first_throttle + 10 * 60)
+
+      now += 55 * 60
+      result = st.unsynchronized_run
+      expect(result).to be_a(Prog::Base::Nap)
+      expect(result.seconds).to be_between(30, 90)
+      expect(Time.new(st.stack.first["deadline_at"])).to eq(first_throttle + 60 * 60)
+    end
+
+    it "describes instances outside the transaction and writes inside start_transaction" do
+      st.update(label: "find_instance")
+      transaction_started = false
+      allow(Prog::Base).to receive(:transaction).and_wrap_original do |m, **kwargs, &block|
+        transaction_started = true
+        m.call(**kwargs, &block)
+      end
+      transaction_flags = []
+      record_describe = ->(_) do
+        transaction_flags << transaction_started
+        {reservations: [{instances: [{instance_id: "i-0123456789abcdefg"}]}]}
+      end
+      destroy_client.stub_responses(:describe_instances, record_describe)
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Hop)
+      expect(transaction_flags).to eq([false])
+      expect(transaction_started).to be true
+      expect(AwsInstance[vm.id].instance_id).to eq("i-0123456789abcdefg")
+    end
+
+    it "keeps going when a second destroy semaphore is set" do
+      st.update(label: "find_instance")
+      Semaphore.incr(st.id, :destroying)
+      vm.incr_destroy
+
+      expect(st.unsynchronized_run).to be_a(Prog::Base::Exit)
+      expect(vm.exists?).to be false
+      expect(AwsInstance[vm.id]).to be_nil
+      expect(destroy_client.api_requests.map { it[:operation_name] }).to eq([:describe_instances])
     end
   end
 
