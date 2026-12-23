@@ -32,9 +32,10 @@ class Clover
     {"disabled" => true, "data-countdown-until" => retry_at.to_i}
   end
 
-  def vm_list
+  def vm_list(tags_param: nil)
     dataset = dataset_authorize(@project.vms_dataset, "Vm:view")
       .eager(:strand, :semaphores, :assigned_vm_address, :vm_storage_volumes, :location)
+    dataset = filter_by_tags(dataset, tags_param)
 
     if api?
       dataset = dataset.where(location_id: @location.id) if @location
@@ -72,6 +73,7 @@ class Clover
       tp.bool("enable_ip4")
     end
     assemble_params.compact!
+    tags = api? ? typecast_params.array(:Hash, "tags", []) : []
 
     # Web-only: translate the MI sentinel into "<name>@latest". API/CLI
     # callers pass boot_image="name@version" directly; if they pass the
@@ -159,6 +161,7 @@ class Clover
         project.id,
         name:,
         location_id: @location.id,
+        tags:,
         **assemble_params,
       ).subject
       audit_log(vm, "create")

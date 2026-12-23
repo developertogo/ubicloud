@@ -11,4 +11,17 @@ class Clover < Roda
 
     dataset.paginated_result(**opts)
   end
+
+  def filter_by_tags(dataset, tags_param)
+    return dataset unless tags_param
+
+    tags = tags_param.split(",", -1).map! do |tag|
+      key, value = tag.split(":", 2).map(&:strip)
+      unless value
+        fail Validation::ValidationFailed.new({tags: "Invalid tag format. Expected format: key:value"})
+      end
+      {key:, value:}
+    end
+    dataset.where(Sequel.pg_jsonb_op(:tags).contains(tags))
+  end
 end

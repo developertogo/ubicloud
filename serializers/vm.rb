@@ -15,6 +15,8 @@ class Serializers::Vm < Serializers::Base
       ip4_enabled: vm.ip4_enabled,
       ip4: vm.ip4,
       maintenance_window_start_at: vm.maintenance_window_start_at,
+      tags: vm.tags,
+      created_at: vm.created_at.iso8601,
     }
 
     if options[:detailed]

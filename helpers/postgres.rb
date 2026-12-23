@@ -88,18 +88,7 @@ class Clover
 
   def postgres_list(tags_param: nil)
     dataset = dataset_authorize(@project.postgres_resources_dataset.eager(:project, :timeline, representative_server: [:semaphores, :strand, vm: :vm_storage_volumes]), "Postgres:view").eager(:semaphores, :location, strand: :children)
-
-    if tags_param
-      tags_param = tags_param.split(",")
-      tags_param = tags_param.map! { |tag| tag.split(":", 2).map(&:strip) }
-      tags_param = tags_param.map! { |key, value| {key:, value:} }
-      tags_param.each do |tag|
-        unless tag[:value]
-          fail Validation::ValidationFailed.new({tags: "Invalid tag format. Expected format: key:value"})
-        end
-      end
-      dataset = dataset.where(Sequel.pg_jsonb_op(:tags).contains(tags_param))
-    end
+    dataset = filter_by_tags(dataset, tags_param)
 
     if api?
       dataset = dataset.where(location_id: @location.id) if @location
