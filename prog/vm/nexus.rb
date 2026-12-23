@@ -14,7 +14,7 @@ class Prog::Vm::Nexus < Prog::Base
     exclude_availability_zones: [], availability_zone: nil, availability_zone_required: false, alternative_families: [], nested_virtualization: false,
     allow_private_subnet_in_other_project: false, init_script: nil, exclude_data_centers: [],
     use_separate_management_nic: false, use_eip: true, management_nic_use_eip: true, remote_storage_server_id: nil,
-    waiting_strand_id: nil, allocated_waiting_strand_id: nil, runner_metrics: false)
+    waiting_strand_id: nil, allocated_waiting_strand_id: nil, runner_metrics: false, tags: [])
 
     unless (project = Project[project_id])
       fail "No existing project"
@@ -143,6 +143,7 @@ class Prog::Vm::Nexus < Prog::Base
         arch:,
         project_id:,
         hypervisor_id: ch_version && Hypervisor.first(name: "ch", version: ch_version)&.id,
+        tags:,
       ) { it.id = ubid.to_uuid }
       vm.validate_subnet_firewall_cap(subnet) unless runner_subnet
       nic.update(vm_id: vm.id)

@@ -3,7 +3,8 @@
 class Clover
   hash_branch(:project_location_prefix, "vm") do |r|
     r.get api? do
-      vm_list
+      tags_param = typecast_params.nonempty_str("tags")
+      vm_list(tags_param:)
     end
 
     r.on VM_NAME_OR_UBID do |vm_name, vm_id|
@@ -63,6 +64,18 @@ class Clover
         else
           204
         end
+      end
+
+      r.patch api? do
+        authorize("Vm:edit", vm)
+        tags = typecast_params.array(:Hash, "tags", vm.tags)
+
+        DB.transaction do
+          vm.update(tags:)
+          audit_log(vm, "update")
+        end
+
+        Serializers::Vm.serialize(vm, {detailed: true})
       end
 
       r.rename vm, perm: "Vm:edit", serializer: Serializers::Vm, template_prefix: "vm"

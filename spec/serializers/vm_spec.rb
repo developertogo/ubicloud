@@ -35,6 +35,8 @@ RSpec.describe Serializers::Vm do
         ip4_enabled: true,
         ip4: "192.168.1.0",
         maintenance_window_start_at: nil,
+        tags: [],
+        created_at: vm.created_at.iso8601,
       }
 
       expect(prepare_for_comparison(described_class.serialize_internal(vm))).to eq(expected_result)
@@ -56,6 +58,8 @@ RSpec.describe Serializers::Vm do
         ip4_enabled: true,
         ip4: "192.168.1.0",
         maintenance_window_start_at: nil,
+        tags: [],
+        created_at: vm.created_at.iso8601,
         firewalls: Serializers::Firewall.serialize(vm.firewalls, {include_path: true}),
         private_ipv4: vm.private_ipv4.to_s,
         private_ipv6: vm.private_ipv6.to_s,
@@ -72,6 +76,14 @@ RSpec.describe Serializers::Vm do
 
       serialized = described_class.serialize_internal(vm, {detailed: true})
       expect(serialized[:subnet]).to be_nil
+    end
+
+    it "serializes non-empty tags" do
+      vm.update(tags: [{key: "env", value: "prod"}, {key: "team", value: "infra"}])
+      vm.reload
+
+      serialized = described_class.serialize_internal(vm)
+      expect(serialized[:tags]).to eq([{"key" => "env", "value" => "prod"}, {"key" => "team", "value" => "infra"}])
     end
   end
 end

@@ -3,7 +3,8 @@
 class Clover
   hash_branch(:project_prefix, "vm") do |r|
     r.get true do
-      vm_list
+      tags_param = typecast_params.nonempty_str("tags")
+      vm_list(tags_param:)
     end
 
     r.web do

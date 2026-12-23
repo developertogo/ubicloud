@@ -22,6 +22,8 @@ RSpec.describe Clover, "vm" do
         [:delete, "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.ubid}"],
         [:get, "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.name}"],
         [:get, "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.ubid}"],
+        [:patch, "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.name}"],
+        [:patch, "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.ubid}"],
       ].each do |method, path|
         send method, path
 
@@ -68,6 +70,26 @@ RSpec.describe Clover, "vm" do
 
         expect(last_response).to have_api_error(404, "Validation failed for following path components: location")
       end
+
+      it "filters by tags in a location" do
+        vm.update(tags: [{key: "fleet", value: "job-1"}, {key: "env", value: "prod"}])
+        Prog::Vm::Nexus.assemble("dummy-public key", project.id, name: "dummy-vm-2", tags: [{key: "fleet", value: "job-2"}, {key: "env", value: "prod"}])
+
+        get "/project/#{project.ubid}/location/#{vm.display_location}/vm?tags=fleet:job-1,env:prod"
+
+        expect(last_response.status).to eq(200)
+        body = JSON.parse(last_response.body)
+        expect(body["items"].length).to eq(1)
+        expect(body["items"][0]["name"]).to eq("dummy-vm-1")
+        expect(body["items"][0]["tags"]).to eq([{"key" => "fleet", "value" => "job-1"}, {"key" => "env", "value" => "prod"}])
+        expect(body["items"][0]["created_at"]).to eq(vm.created_at.iso8601)
+      end
+
+      it "returns error when tags filter is in invalid format" do
+        get "/project/#{project.ubid}/location/#{vm.display_location}/vm?tags=invalid"
+
+        expect(last_response).to have_api_error(400, "Validation failed for following fields: tags")
+      end
     end
 
     describe "create" do
@@ -82,6 +104,40 @@ RSpec.describe Clover, "vm" do
         expect(last_response.status).to eq(200)
         expect(JSON.parse(last_response.body)["name"]).to eq("test-vm")
         expect(Vm.first.ip4_enabled).to be false
+      end
+
+      it "can set and update tags" do
+        post "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm-tags", {
+          public_key: "ssh key",
+          unix_user: "ubi",
+          size: "standard-2",
+          boot_image: "ubuntu-jammy",
+          tags: [{key: "env", value: "test"}, {key: "team", value: "devops"}],
+        }.to_json
+
+        expect(last_response.status).to eq(200)
+        body = JSON.parse(last_response.body)
+        expect(body["tags"]).to eq([{"key" => "env", "value" => "test"}, {"key" => "team", "value" => "devops"}])
+        expect(body["created_at"]).to match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
+
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm-tags", {
+          tags: [{key: "env", value: "prod"}, {key: "team", value: "devops"}],
+        }.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)["tags"]).to eq([{"key" => "env", "value" => "prod"}, {"key" => "team", "value" => "devops"}])
+
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm-tags", {}.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)["tags"]).to eq([{"key" => "env", "value" => "prod"}, {"key" => "team", "value" => "devops"}])
+
+        patch "/project/#{project.ubid}/location/#{TEST_LOCATION}/vm/test-vm-tags", {
+          tags: [],
+        }.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)["tags"]).to eq([])
       end
 
       it "fails if project has hit spending cutoff" do
@@ -654,6 +710,50 @@ RSpec.describe Clover, "vm" do
 
         expect(last_response.status).to eq(202)
         expect(rc.id).to eq(existing.id)
+      end
+    end
+
+    describe "patch" do
+      it "updates tags by vm ubid and writes an audit log" do
+        patch "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.ubid}", {
+          tags: [{key: "fleet", value: "batch-42"}],
+        }.to_json
+
+        expect(last_response.status).to eq(200)
+        expect(JSON.parse(last_response.body)["tags"]).to eq([{"key" => "fleet", "value" => "batch-42"}])
+        expect(vm.reload.tags).to eq([{"key" => "fleet", "value" => "batch-42"}])
+        expect(DB[:audit_log].where(action: "update", ubid_type: "vm").count).to eq(1)
+      end
+
+      it "rejects patch when user lacks Vm:edit permission" do
+        other_user = create_account("viewer@example.com")
+        other_user.add_project(project)
+        other_pat = ApiKey.create_personal_access_token(other_user, project:)
+        header "Authorization", "Bearer pat-#{other_pat.ubid}-#{other_pat.key}"
+        [other_user.id, other_pat.id].each do |sid|
+          AccessControlEntry.create(project_id: project.id, subject_id: sid, action_id: ActionType::NAME_MAP["Vm:view"])
+        end
+
+        patch "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.name}", {
+          tags: [{key: "env", value: "prod"}],
+        }.to_json
+
+        expect(last_response).to have_api_error(403, "Sorry, you don't have permission to continue with this request.")
+        expect(vm.reload.tags).to eq([])
+      end
+
+      it "rejects invalid tag objects via OpenAPI schema" do
+        expect {
+          patch "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.name}", {
+            tags: [{key: "env"}],
+          }.to_json
+        }.to raise_error(Committee::InvalidRequest, /missing required parameters: value/)
+
+        expect {
+          patch "/project/#{project.ubid}/location/#{vm.display_location}/vm/#{vm.name}", {
+            tags: [{key: "env", value: "prod", extra: "bad"}],
+          }.to_json
+        }.to raise_error(Committee::InvalidRequest, /does not define properties: extra/)
       end
     end
   end
